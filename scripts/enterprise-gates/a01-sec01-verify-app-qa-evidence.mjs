@@ -66,6 +66,13 @@ const knownFailureStages = new Set([
 ]);
 const knownFailureDetails = new Set([
   ...["expiry_sdk_load_failed","expiry_sdk_version_mismatch","expiry_sdk_exports_unavailable","expiry_cookie_chunks_invalid","expiry_cookie_encoding_unsupported","expiry_cookie_parse_failed","expiry_cookie_session_invalid","expiry_cookie_roundtrip_mismatch","expiry_refresh_isolation_invalid","expiry_cookie_chunk_size_invalid","expiry_original_signature_unverified","expiry_wait_outside_bound","expiry_token_shape_invalid","expiry_clock_not_elapsed","expiry_provider_error_ambiguous","expiry_browser_session_changed_while_waiting","expiry_refreshed_signature_unverified","expiry_preexpiry_api_denied","expiry_preexpiry_profile_denied","expiry_invalid_signature_api_not_denied","expiry_invalid_signature_profile_not_denied","expiry_expired_api_not_denied","expiry_expired_profile_not_denied","expiry_refresh_api_not_authenticated","expiry_refresh_session_changed","expiry_refresh_cookie_not_rotated"],
+  'expiry_profile_unexpected_success',
+  'expiry_profile_auth_unavailable',
+  'expiry_profile_unexpected_status',
+  'expiry_profile_redirect_missing',
+  'expiry_profile_redirect_invalid',
+  'expiry_profile_redirect_origin_mismatch',
+  'expiry_profile_redirect_path_mismatch',
   'expiry_cookie_capture_or_preexpiry_control_failed', 'expiry_invalid_signature_denial_failed',
   'expiry_provider_rejection_not_proven', 'expiry_application_denial_failed', 'expiry_real_refresh_cookie_contract_failed',
   'analytics_consent_decline_unavailable', 'analytics_consent_not_denied',

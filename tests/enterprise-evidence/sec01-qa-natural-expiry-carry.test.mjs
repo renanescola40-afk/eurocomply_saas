@@ -144,3 +144,115 @@ test('PR 2795 source carry admits only the pre-existing four gates with a hypoth
 
 
 
+
+test('natural expiry manual profile redirect is restricted to exact local login and reports fixed denial codes',()=>{
+ const runner=readFileSync('scripts/enterprise-gates/a01-sec01-next-app-qa-browser-proof.mjs','utf8');
+ const verifier=readFileSync('scripts/enterprise-gates/a01-sec01-verify-app-qa-evidence.mjs','utf8');
+ const source=runner.match(/function classifyIsolatedProfileRedirect\(status, location\) \{[\s\S]*?\n\}/)?.[0];
+ assert.ok(source);
+ const classify=Function("const LOCAL_URL='http://127.0.0.1:3101';"+source+';return classifyIsolatedProfileRedirect;')();
+ const cases=[
+  [
+    307,
+    "/en/login?next=%2Fen%2Fprofile",
+    "login_redirect"
+  ],
+  [
+    307,
+    "http://127.0.0.1:3101/en/login",
+    "login_redirect"
+  ],
+  [
+    307,
+    "http://localhost:3101/en/login?next=%2Fen%2Fprofile",
+    "login_redirect"
+  ],
+  [
+    308,
+    "http://localhost:3101/en/login",
+    "login_redirect"
+  ],
+  [
+    200,
+    "/en/login",
+    "expiry_profile_unexpected_success"
+  ],
+  [
+    204,
+    null,
+    "expiry_profile_unexpected_success"
+  ],
+  [
+    503,
+    null,
+    "expiry_profile_auth_unavailable"
+  ],
+  [
+    401,
+    null,
+    "expiry_profile_unexpected_status"
+  ],
+  [
+    500,
+    null,
+    "expiry_profile_unexpected_status"
+  ],
+  [
+    307,
+    null,
+    "expiry_profile_redirect_missing"
+  ],
+  [
+    307,
+    "http://[",
+    "expiry_profile_redirect_invalid"
+  ],
+  [
+    307,
+    "https://localhost:3101/en/login",
+    "expiry_profile_redirect_origin_mismatch"
+  ],
+  [
+    307,
+    "http://localhost:3102/en/login",
+    "expiry_profile_redirect_origin_mismatch"
+  ],
+  [
+    307,
+    "https://evil.invalid/en/login",
+    "expiry_profile_redirect_origin_mismatch"
+  ],
+  [
+    307,
+    "http://localhost.evil.invalid:3101/en/login",
+    "expiry_profile_redirect_origin_mismatch"
+  ],
+  [
+    307,
+    "http://user@localhost:3101/en/login",
+    "expiry_profile_redirect_origin_mismatch"
+  ],
+  [
+    307,
+    "http://127.0.0.2:3101/en/login",
+    "expiry_profile_redirect_origin_mismatch"
+  ],
+  [
+    307,
+    "/en/profile",
+    "expiry_profile_redirect_path_mismatch"
+  ],
+  [
+    307,
+    "/en/login/extra",
+    "expiry_profile_redirect_path_mismatch"
+  ]
+];
+ for(const [status,location,expected] of cases){
+  assert.equal(classify(status,location),expected);
+  if(expected!=='login_redirect')assert.ok(verifier.includes("'"+expected+"'"),expected);
+ }
+ assert.ok(runner.includes("redirect:'manual'"));
+ assert.ok(runner.includes("requireTrue(disposition === 'login_redirect',disposition)"));
+ assert.ok(runner.includes("isolatedApi(await isolatedGet('/api/ai-systems',tampered),401,'unauthorized')"));
+});

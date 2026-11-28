@@ -28,7 +28,7 @@ const EXPECTED_BRANCH = 'main';
 const SCHEMA = 'risck-sec01-next-app-qa-browser-proof-v1';
 const checks = [];
 const naturalExpiry = process.env.SEC01_APP_NATURAL_EXPIRY_PROOF === 'true';
-const expiryFailureCodes = new Set(["expiry_sdk_load_failed","expiry_sdk_version_mismatch","expiry_sdk_exports_unavailable","expiry_cookie_chunks_invalid","expiry_cookie_encoding_unsupported","expiry_cookie_parse_failed","expiry_cookie_session_invalid","expiry_cookie_roundtrip_mismatch","expiry_refresh_isolation_invalid","expiry_cookie_chunk_size_invalid","expiry_original_signature_unverified","expiry_wait_outside_bound","expiry_token_shape_invalid","expiry_clock_not_elapsed","expiry_provider_error_ambiguous","expiry_browser_session_changed_while_waiting","expiry_refreshed_signature_unverified","expiry_preexpiry_api_denied","expiry_preexpiry_profile_denied","expiry_invalid_signature_api_not_denied","expiry_invalid_signature_profile_not_denied","expiry_expired_api_not_denied","expiry_expired_profile_not_denied","expiry_refresh_api_not_authenticated","expiry_refresh_session_changed","expiry_refresh_cookie_not_rotated"]);
+const expiryFailureCodes = new Set(["expiry_sdk_load_failed","expiry_sdk_version_mismatch","expiry_sdk_exports_unavailable","expiry_cookie_chunks_invalid","expiry_cookie_encoding_unsupported","expiry_cookie_parse_failed","expiry_cookie_session_invalid","expiry_cookie_roundtrip_mismatch","expiry_refresh_isolation_invalid","expiry_cookie_chunk_size_invalid","expiry_original_signature_unverified","expiry_wait_outside_bound","expiry_token_shape_invalid","expiry_clock_not_elapsed","expiry_provider_error_ambiguous","expiry_browser_session_changed_while_waiting","expiry_refreshed_signature_unverified","expiry_preexpiry_api_denied","expiry_preexpiry_profile_denied","expiry_invalid_signature_api_not_denied","expiry_invalid_signature_profile_not_denied","expiry_expired_api_not_denied","expiry_expired_profile_not_denied","expiry_refresh_api_not_authenticated","expiry_refresh_session_changed","expiry_refresh_cookie_not_rotated","expiry_profile_unexpected_success","expiry_profile_auth_unavailable","expiry_profile_unexpected_status","expiry_profile_redirect_missing","expiry_profile_redirect_invalid","expiry_profile_redirect_origin_mismatch","expiry_profile_redirect_path_mismatch"]);
 function classifyCleanup(deleted, lookup) {
   if (!deleted || deleted.error !== null) return 'cleanup_delete_failed';
   if (!lookup || !lookup.error || lookup.data?.user !== null) return 'cleanup_absence_unproven';
@@ -111,6 +111,23 @@ async function startLocalApp() {
   }
   child.kill('SIGTERM');
   throw new Error('local_next_start_timeout');
+}
+
+// Next.js 15 normalizes its local 127.0.0.1 request host to localhost.
+// Only the exact loopback listener and exact login route qualify. No redirect
+// is followed and no credential, location or response body is emitted.
+function classifyIsolatedProfileRedirect(status, location) {
+  if (status >= 200 && status < 300) return 'expiry_profile_unexpected_success';
+  if (status === 503) return 'expiry_profile_auth_unavailable';
+  if (![301,302,303,307,308].includes(status)) return 'expiry_profile_unexpected_status';
+  if (!location) return 'expiry_profile_redirect_missing';
+  let target;
+  try { target = new URL(location,LOCAL_URL); }
+  catch { return 'expiry_profile_redirect_invalid'; }
+  if (target.username || target.password ||
+      ![LOCAL_URL,'http://localhost:3101'].includes(target.origin)) return 'expiry_profile_redirect_origin_mismatch';
+  if (target.pathname !== '/en/login') return 'expiry_profile_redirect_path_mismatch';
+  return 'login_redirect';
 }
 
 function isLoginPath(url) {
@@ -610,12 +627,10 @@ try {
       return response.status === status && (await response.json().catch(() => null))?.error === error;
     }
     async function isolatedProfileDenied(response) {
-      const location = response.headers.get('location');
-      const redirected = [301,302,303,307,308].includes(response.status) && Boolean(location) &&
-        new URL(location,LOCAL_URL).origin === LOCAL_URL &&
-        isLoginPath(new URL(location,LOCAL_URL).toString());
+      const disposition = classifyIsolatedProfileRedirect(response.status,response.headers.get('location'));
       await response.body?.cancel().catch(() => {});
-      return redirected;
+      requireTrue(disposition === 'login_redirect',disposition);
+      return true;
     }
     stage = 'genuine_unexpired_cookie_without_refresh_accepted';
     failureDetail = 'expiry_cookie_capture_or_preexpiry_control_failed';
