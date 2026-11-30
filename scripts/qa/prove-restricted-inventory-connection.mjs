@@ -53,7 +53,7 @@ async function prove() {
         (SELECT rolinherit FROM pg_roles WHERE rolname = current_user) AS inherits_roles,
         has_function_privilege(current_user, 'app_private.qa_inventory_mutate(uuid,uuid,text,jsonb,text,text)', 'EXECUTE') AS can_mutate,
         has_table_privilege(current_user, 'public.ai_systems', 'INSERT') AS direct_insert,
-        has_table_privilege(current_user, 'vault.decrypted_secrets', 'SELECT') AS vault_select,
+        has_table_privilege(current_user, (SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'vault' AND c.relname = 'decrypted_secrets'), 'SELECT') AS vault_select,
         has_schema_privilege(current_user, 'vault', 'USAGE') AS vault_usage
     `);
     assert.equal(rows.length, 1, 'identity_row_invalid');
