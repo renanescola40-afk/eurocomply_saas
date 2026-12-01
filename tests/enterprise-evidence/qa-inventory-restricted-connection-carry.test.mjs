@@ -142,7 +142,7 @@ const source = 'scripts/qa/prove-restricted-inventory-connection.mjs';
 const sentinel = 'synthetic_secret_never_log';
 const url = 'postgresql://qa_inventory_writer.zrxrrfbllsxtleyxjpsz:' + sentinel + '@aws-0-eu-west-1.pooler.supabase.com:6543/postgres?sslmode=verify-full';
 const stub = "module.exports = { Client: class {"
- + " constructor() { this.connection = {stream: {encrypted: true, authorized: process.env.SCENARIO !== 'tls'}}; }"
+ + " constructor(config) { if (config.connectionString || config.ssl?.rejectUnauthorized !== true || !config.ssl?.ca || config.ssl?.servername !== config.host) throw new Error('insecure_test_config'); this.connection = {stream: {encrypted: true, authorized: process.env.SCENARIO !== 'tls'}}; }"
  + " on() {}"
  + " async connect() { if (['auth','unknown'].includes(process.env.SCENARIO)) { const e = new Error(process.env.QA_INVENTORY_DATABASE_URL); e.code = process.env.SCENARIO === 'auth' ? '28P01' : process.env.QA_INVENTORY_DATABASE_URL; throw e; } }"
  + " async query(sql) { if (!sql.trim().startsWith('SELECT')) return {}; if (process.env.SCENARIO === 'query') { const e = new Error(process.env.QA_INVENTORY_DATABASE_URL); e.code = '42501'; throw e; } return {rows:[{actual_role:process.env.SCENARIO === 'identity' ? 'wrong' : 'qa_inventory_writer',login_role:'qa_inventory_writer',actual_db:'postgres',bypass_rls:false,inherits_roles:false,can_mutate:true,direct_insert:false,vault_select:false,vault_usage:false}]}; }"
@@ -150,10 +150,13 @@ const stub = "module.exports = { Client: class {"
 function execute(scenario, connectionUrl = url) {
  const root = mkdtempSync(join(tmpdir(), 'risck-qa-proof-diagnostics-'));
  try {
-  copyFileSync(source, join(root, 'proof.mjs'));
+  mkdirSync(join(root, 'scripts', 'qa'), {recursive:true});
+  mkdirSync(join(root, 'src', 'server', 'security'), {recursive:true});
+  copyFileSync(source, join(root, 'scripts', 'qa', 'proof.mjs'));
+  copyFileSync('src/server/security/qa-inventory-tls.mjs', join(root, 'src', 'server', 'security', 'qa-inventory-tls.mjs'));
   mkdirSync(join(root, 'node_modules', 'pg'), {recursive:true});
   writeFileSync(join(root, 'node_modules', 'pg', 'index.js'), stub);
-  const r = spawnSync(process.execPath, [join(root, 'proof.mjs')], {encoding:'utf8', env:{GITHUB_ACTIONS:'true',GITHUB_REPOSITORY:'renanescola40-afk/eurocomply_saas',GITHUB_REF:'refs/heads/main',QA_INVENTORY_PROOF_MODE:'restricted_connection',QA_INVENTORY_DATABASE_URL:connectionUrl,SCENARIO:scenario}});
+  const r = spawnSync(process.execPath, [join(root, 'scripts', 'qa', 'proof.mjs')], {encoding:'utf8', env:{GITHUB_ACTIONS:'true',GITHUB_REPOSITORY:'renanescola40-afk/eurocomply_saas',GITHUB_REF:'refs/heads/main',QA_INVENTORY_PROOF_MODE:'restricted_connection',QA_INVENTORY_DATABASE_URL:connectionUrl,SCENARIO:scenario}});
   assert.equal(r.error, undefined);
   assert.ok(!(r.stdout+r.stderr).includes(sentinel), 'synthetic credential leaked');
   return r;
@@ -176,4 +179,33 @@ for (const [scenario,connectionUrl,stage,reason] of [
 test('synthetic successful path retains partial proof disposition',()=>{
  const r=execute('success'); assert.equal(r.status,0); assert.equal(r.stderr,'');
  assert.deepEqual(JSON.parse(r.stdout),{status:'RESTRICTED_CONNECTION_VALIDATED_PARTIAL',project:'zrxrrfbllsxtleyxjpsz',tlsVerified:true,role:'qa_inventory_writer',directInsert:false,vaultAccess:false,writes:0});
+});
+
+import { qaInventoryPgConfig, validatedQaInventoryCa } from '../../src/server/security/qa-inventory-tls.mjs';
+import { X509Certificate } from 'node:crypto';
+import { checkServerIdentity, rootCertificates } from 'node:tls';
+import pg from 'pg';
+
+test('MC-007 retains explicit CA, hostname and strict TLS in actual pg connection parameters', () => {
+ const config = qaInventoryPgConfig(new URL(url.replace(sentinel, 'synthetic%40%3A%25')));
+ const client = new pg.Client(config);
+ assert.equal(config.password, 'synthetic@:%');
+ assert.equal(config.connectionString, undefined);
+ assert.equal(client.connectionParameters.host, 'aws-0-eu-west-1.pooler.supabase.com');
+ assert.equal(client.connectionParameters.ssl.rejectUnauthorized, true);
+ assert.equal(client.connectionParameters.ssl.servername, config.host);
+ assert.equal(client.connectionParameters.ssl.checkServerIdentity, checkServerIdentity);
+ assert.equal(new X509Certificate(client.connectionParameters.ssl.ca).fingerprint256,
+  '80:70:25:AD:50:D4:ED:21:9D:2C:9C:7D:29:9C:00:4F:82:4E:B0:0C:F7:F6:5A:FE:F6:07:D0:7B:72:E6:CA:FA');
+});
+test('MC-007 fails closed for missing, invalid or unrelated trust anchors', () => {
+ for (const value of [undefined, '', 'not a certificate', rootCertificates[0]]) {
+  assert.throws(() => validatedQaInventoryCa(value), /qa_inventory_ca_unavailable/);
+ }
+});
+test('MC-007 retains Node hostname verification and rejects a mismatching SAN', () => {
+ const { ssl, host } = qaInventoryPgConfig(new URL(url));
+ assert.equal(ssl.checkServerIdentity(host, {subjectaltname: 'DNS:*.pooler.supabase.com'}), undefined);
+ assert.equal(ssl.checkServerIdentity(host, {subjectaltname: 'DNS:unrelated.example.invalid'}).code,
+  'ERR_TLS_CERT_ALTNAME_INVALID');
 });

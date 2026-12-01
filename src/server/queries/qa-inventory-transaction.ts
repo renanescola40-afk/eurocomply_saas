@@ -2,6 +2,7 @@ import 'server-only';
 
 import { randomUUID } from 'crypto';
 import { Client } from 'pg';
+import { qaInventoryPgConfig } from '../security/qa-inventory-tls.mjs';
 
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { buildAuditChainRecord, canonicalizeAuditEvent } from '@/server/security/audit-chain';
@@ -36,14 +37,13 @@ function databaseConnection() {
     || process.env.VERCEL_ENV === 'production') throw new Error('qa_inventory_transport_unavailable');
   const url = new URL(raw);
   if (url.protocol !== 'postgresql:' || url.port !== '6543'
-    || !url.hostname.endsWith('.pooler.supabase.com')
+    || url.hostname !== 'aws-0-eu-west-1.pooler.supabase.com'
     || url.username !== `qa_inventory_writer.${QA_PROJECT}`
     || url.pathname !== '/postgres' || !url.password
-    || [...url.searchParams.keys()].some((key) => key !== 'sslmode')
-    || (url.searchParams.has('sslmode') && url.searchParams.get('sslmode') !== 'verify-full')) {
+    || url.searchParams.size !== 1 || url.searchParams.get('sslmode') !== 'verify-full') {
     throw new Error('qa_inventory_transport_unavailable');
   }
-  return raw;
+  return qaInventoryPgConfig(url);
 }
 
 async function verifiedClaims(expectedUserId: string) {
@@ -80,7 +80,7 @@ export async function mutateQaInventory(input: {
   expectedUpdatedAt?: string;
   auditMetadata: (system: AiSystemRecord) => Record<string, unknown>;
 }): Promise<{ outcome: string; system?: AiSystemRecord }> {
-  const connectionString = databaseConnection();
+  const config = databaseConnection();
   const claims = await verifiedClaims(input.actorUserId);
   const secret = process.env.AUDIT_CHAIN_SIGNING_SECRET;
   if (!secret?.trim()) throw new Error('qa_inventory_audit_signing_unavailable');
@@ -88,7 +88,7 @@ export async function mutateQaInventory(input: {
   if (!attestationSecret || !/^[a-f0-9]{64}$/.test(attestationSecret) || attestationSecret === secret) {
     throw new Error('qa_inventory_attestation_unavailable');
   }
-  const client = new Client({ connectionString, ssl: { rejectUnauthorized: true }, connectionTimeoutMillis: 5000 });
+  const client = new Client(config);
   try {
     await client.connect();
     await client.query('BEGIN');

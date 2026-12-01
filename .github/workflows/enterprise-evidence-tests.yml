@@ -98,6 +98,7 @@ jobs:
           node --test tests/enterprise-evidence/qa-inventory-restricted-connection-carry.test.mjs
           node --test tests/enterprise-evidence/dependency-cross-spawn-glob-carry.test.mjs
           node --test tests/enterprise-evidence/qa-inventory-connection-diagnostics-carry.test.mjs
+          node --test tests/enterprise-evidence/qa-inventory-tls-carry.test.mjs
           node --test scripts/check-netlify-preview.test.mjs scripts/qa-environment-guard.test.mjs
           node --test tests/security/sec01-aal1-bootstrap-draft-contract.test.mjs
           node --test tests/billing/qa-stripe-test-ledger.test.mjs
