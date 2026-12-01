@@ -18,8 +18,14 @@ on:
           - provider_mfa
           - bootstrap_rpc
           - app_browser
+          - inventory_transaction
       natural_expiry:
         description: Optional natural JWT expiration proof (app_browser only; longer execution)
+        required: false
+        type: boolean
+        default: false
+      inventory_bindings_confirmed:
+        description: Inventory only — operator has verified matching existing QA Vault/application bindings and exclusive QA window (no conflicting activity)
         required: false
         type: boolean
         default: false
@@ -245,5 +251,65 @@ jobs:
         with:
           name: sec01-qa-app-browser-${{ inputs.release_sha }}
           path: artifacts/enterprise-sec01/next-app-browser-proof.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  qa-inventory-transaction:
+    if: inputs.proof_mode == 'inventory_transaction'
+    needs: qa-environment-governance
+    environment: QA-Supabase
+    name: Validate authorized transactional inventory with disposable commercial fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - name: Checkout exact protected main
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ inputs.release_sha }}
+          persist-credentials: false
+      - name: Verify source and explicit operator preconditions
+        env:
+          EXPECTED_SHA: ${{ inputs.release_sha }}
+          BINDINGS_CONFIRMED: ${{ inputs.inventory_bindings_confirmed }}
+        run: |
+          set -euo pipefail
+          test "$BINDINGS_CONFIRMED" = true
+          test "$GITHUB_REF_NAME" = main
+          test "$GITHUB_REPOSITORY" = renanescola40-afk/eurocomply_saas
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/main | cut -f1)" = "$EXPECTED_SHA"
+      - name: Use pinned Node 22
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked dependencies without package scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Validate runner syntax
+        run: node --experimental-strip-types --check scripts/qa/prove-inventory-transaction-runtime.mjs
+      - name: Run existing application with approved bounded QA fixtures
+        env:
+          QA_INVENTORY_EXECUTE: QA_ONLY_INVENTORY_TRANSACTION_PROOF
+          QA_INVENTORY_EXPECTED_SHA: ${{ inputs.release_sha }}
+          QA_INVENTORY_BINDINGS_CONFIRMED: ${{ inputs.inventory_bindings_confirmed }}
+          E2E_QA_MAIL_SINK_CONFIRMED: ${{ vars.E2E_QA_MAIL_SINK_CONFIRMED }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.E2E_QA_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.E2E_QA_SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.E2E_QA_SUPABASE_SERVICE_ROLE_KEY }}
+          QA_INVENTORY_DATABASE_URL: ${{ secrets.QA_INVENTORY_DATABASE_URL }}
+          QA_INVENTORY_ATTESTATION_SECRET: ${{ secrets.QA_INVENTORY_ATTESTATION_SECRET }}
+          AUDIT_CHAIN_SIGNING_SECRET: ${{ secrets.AUDIT_CHAIN_SIGNING_SECRET }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/main | cut -f1)" = "$QA_INVENTORY_EXPECTED_SHA"
+          mkdir -p artifacts/qa-inventory
+          node --experimental-strip-types scripts/qa/prove-inventory-transaction-runtime.mjs > artifacts/qa-inventory/evidence.json
+      - name: Retain sanitized result only
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: qa-inventory-transaction-${{ inputs.release_sha }}
+          path: artifacts/qa-inventory/evidence.json
           if-no-files-found: warn
           retention-days: 14
