@@ -254,6 +254,33 @@ const AI_SAVE_CARRY_CHECKS=[
 ];
 
 
+/** PR #2799: exact-scoped dependency cross-spawn and glob security remediation.
+ * Carry only the four previously accepted gates; no new runtime acceptance.
+ */
+const DEPENDENCY_CROSS_SPAWN_GLOB_CARRY_PR=2799;
+const DEPENDENCY_CROSS_SPAWN_GLOB_REVIEWER='renanescola40-afk';
+const DEPENDENCY_CROSS_SPAWN_GLOB_CARRY_BASE='56c5d8d8e185d4e992be6405cb9118ecd5cd041c';
+const DEPENDENCY_CROSS_SPAWN_GLOB_ORIGIN_BASE='26f171972543c4366a775fe55e970c14e0ef920e';
+const DEPENDENCY_CROSS_SPAWN_GLOB_CARRY_RUN=45024564260;
+const DEPENDENCY_CROSS_SPAWN_GLOB_CARRY_ARTIFACT=14755102859;
+const DEPENDENCY_CROSS_SPAWN_GLOB_CARRY_DIGEST='00b7771a05d68ee5444538b614bb175895e62367f7116c64fc32af57d2d91ff0';
+const DEPENDENCY_CROSS_SPAWN_GLOB_CARRY_REVIEW='DEPENDENCY CROSS-SPAWN GLOB FOUR-GATE SOURCE CARRY SECURITY REVIEW: APPROVED';
+const DEPENDENCY_CROSS_SPAWN_GLOB_CARRY_FILES=new Set([
+ "package-lock.json",
+ "package.json",
+ "tests/security/dependency-security-overrides.test.ts",
+ "vendor/minimatch-compat/package.json",
+ "scripts/enterprise-evidence/validate-evidence.mjs",
+ "tests/enterprise-evidence/dependency-cross-spawn-glob-carry.test.mjs",
+ ".github/workflows/enterprise-evidence-tests.yml",
+]);
+const DEPENDENCY_CROSS_SPAWN_GLOB_CARRY_CHECKS=[
+ 'Run security gates, typecheck and tests',
+ 'Core CI, build and npm audit',
+ 'CI / quality',
+ 'Validate P0 runtime evidence register',
+];
+
 /** PR #2797: exact-scoped QA restricted inventory connection proof.
  * Carry only the four previously accepted gates; no new runtime acceptance.
  */
@@ -4946,6 +4973,100 @@ export async function verifySec01QaAppBrowserCarry(index,{
  }catch{return false;}
 }
 
+export function dependencyCrossSpawnGlobCarryIntegrity(index,{expectedSha,root=ROOT,checkpoint=DEPENDENCY_CROSS_SPAWN_GLOB_CARRY_BASE}={}){
+ if(!SHA40.test(expectedSha||'')||!SHA40.test(checkpoint||'')||
+    expectedSha===checkpoint||
+    index?.cumulative_acceptance?.schema!=='risck-comply.a15-cumulative-acceptance.v1'||
+    runGit(root,['merge-base','--is-ancestor',checkpoint,expectedSha]).status!==0)return false;
+ const diff=runGit(root,['diff','--no-ext-diff','--name-only','--no-renames','-z',checkpoint,expectedSha,'--']);
+ if(diff.status!==0||!Buffer.isBuffer(diff.stdout))return false;
+ const names=diff.stdout.toString('utf8').split('\0').filter(Boolean);
+ if(names.length!==DEPENDENCY_CROSS_SPAWN_GLOB_CARRY_FILES.size||
+    !names.every(name=>DEPENDENCY_CROSS_SPAWN_GLOB_CARRY_FILES.has(name)))return false;
+ // The actual source branch must descend from the known prior accepted main.
+ // An override checkpoint is permitted for synthetic unit tests only.
+ if(checkpoint===DEPENDENCY_CROSS_SPAWN_GLOB_CARRY_BASE){
+  if(runGit(root,['merge-base','--is-ancestor',DEPENDENCY_CROSS_SPAWN_GLOB_ORIGIN_BASE,checkpoint]).status!==0)return false;
+  const original=committedJson(root,DEPENDENCY_CROSS_SPAWN_GLOB_ORIGIN_BASE,INDEX_PATH);
+  if(!original||JSON.stringify(original)!==JSON.stringify(index))return false;
+ }
+ const frozen=committedJson(root,checkpoint,INDEX_PATH);
+ if(!frozen||JSON.stringify(index)!==JSON.stringify(frozen)||
+    !CUMULATIVE_GATES.every(id=>frozen.gates?.some(g=>g.gate_id===id&&
+      (id==='A-19'||g.accepted===true))))return false;
+ const immutable=new Set([COMBINED_PROOF,A15_PROOF,A19_PROOF]);
+ for(const g of frozen.gates||[])if(g.accepted===true){
+   if(typeof g.acceptance_evidence_ref!=='string')return false;
+   immutable.add(g.acceptance_evidence_ref);
+ }
+ for(const record of frozen.evidence_records||[])if(record.status==='PASS'){
+   if(typeof record.artifact_path!=='string')return false;
+   immutable.add(record.artifact_path);
+ }
+ return [...immutable].every(file=>{
+   const before=committedDigest(root,checkpoint,file);
+   return SHA256.test(before||'')&&committedDigest(root,expectedSha,file)===before;
+ });
+}
+
+/** Only a native, substantive qualified review of exact source HEAD qualifies. */
+export function dependencyCrossSpawnGlobCarryApprovedReview(reviews,pull){
+ if(!Array.isArray(reviews)||pull?.number!==DEPENDENCY_CROSS_SPAWN_GLOB_CARRY_PR||!SHA40.test(pull.sha||''))return false;
+ const rejection=/(?:FORMAL GATE ACCEPTANCE|CUMULATIVE ACCEPTANCE SECURITY REVIEW|DEPENDENCY CROSS-SPAWN GLOB FOUR-GATE SOURCE CARRY SECURITY REVIEW|A-(?:09\/BIL-01|15\/QAT-01|18\/OPS-01|19\/OPS-02)).{0,85}\b(?:NOT APPROVED|REJECTED|WITHHELD|DENIED|PENDING|BLOCKED)\b/i;
+ return reviews.find(r=>r?.state==='APPROVED'&&r.user?.login===DEPENDENCY_CROSS_SPAWN_GLOB_REVIEWER&&
+   r.commit_id===pull.sha&&CUMULATIVE_LINES.every(line=>includesReviewLine(r.body,line))&&
+   includesReviewLine(r.body,CUMULATIVE_SECURITY)&&includesReviewLine(r.body,DEPENDENCY_CROSS_SPAWN_GLOB_CARRY_REVIEW)&&
+   !rejection.test(r.body)&&!decisionWithdrawn(reviews,r,pull,rejection)&&
+   r.html_url==='https://github.com/'+REPOSITORY+'/pull/'+pull.number+
+     '#pullrequestreview-'+r.id&&Number.isFinite(Date.parse(r.submitted_at))&&
+   (!pull.mergedAt||Date.parse(r.submitted_at)<=Date.parse(pull.mergedAt)))||false;
+}
+
+/** Historical main run+digest and exact-head checks are provider-verified; never self-approve. */
+export async function verifyDependencyCrossSpawnGlobCarry(index,{
+ expectedSha,prNumber,token,request=globalThis.fetch,root=ROOT,
+}={}){
+ const explicit=prNumber!==undefined&&prNumber!==null&&String(prNumber).trim()!=='';
+ if((explicit&&Number(prNumber)!==DEPENDENCY_CROSS_SPAWN_GLOB_CARRY_PR)||!token||
+    !dependencyCrossSpawnGlobCarryIntegrity(index,{expectedSha,root}))return false;
+ const api=githubRead(request,token);
+ try{
+  const pull=await reviewedPull(api,expectedSha,explicit?prNumber:null,DEPENDENCY_CROSS_SPAWN_GLOB_REVIEWER);
+  if(!pull||pull.number!==DEPENDENCY_CROSS_SPAWN_GLOB_CARRY_PR)return false;
+  if(pull.mergedAt){
+   const trees=runGit(root,['rev-parse',pull.sha+'^{tree}',expectedSha+'^{tree}']);
+   const pair=trees.stdout?.toString('utf8').trim().split('\n')||[];
+   if(trees.status!==0||pair.length!==2||!SHA40.test(pair[0])||pair[0]!==pair[1])return false;
+  }
+  const [run,artifacts,checks,ci,reviews]=await Promise.all([
+   api('/actions/runs/'+DEPENDENCY_CROSS_SPAWN_GLOB_CARRY_RUN),
+   api('/actions/runs/'+DEPENDENCY_CROSS_SPAWN_GLOB_CARRY_RUN+'/artifacts?per_page=100'),
+   api('/commits/'+pull.sha+'/check-runs?per_page=100'),
+   verifyQat01AfterProviderSettles({sha:pull.sha,token,request}),
+   api('/pulls/'+pull.number+'/reviews?per_page=100'),
+  ]);
+  const artifact=artifacts?.artifacts?.find(a=>a.id===DEPENDENCY_CROSS_SPAWN_GLOB_CARRY_ARTIFACT);
+  if(run?.head_sha!==DEPENDENCY_CROSS_SPAWN_GLOB_ORIGIN_BASE||run?.event!=='push'||run?.conclusion!=='success'||
+     artifact?.workflow_run?.head_sha!==DEPENDENCY_CROSS_SPAWN_GLOB_ORIGIN_BASE||artifact?.expired||
+     artifact?.name!=='enterprise-evidence-test-diagnostics-'+DEPENDENCY_CROSS_SPAWN_GLOB_ORIGIN_BASE||
+     artifact?.digest!=='sha256:'+DEPENDENCY_CROSS_SPAWN_GLOB_CARRY_DIGEST||
+     ci?.decision!=='SOURCE_CI_VERIFIED_PENDING_INDEPENDENT_ACCEPTANCE'||
+     !Array.isArray(checks?.check_runs)||!Number.isSafeInteger(checks.total_count)||
+     checks.total_count!==checks.check_runs.length)return false;
+  for(const name of DEPENDENCY_CROSS_SPAWN_GLOB_CARRY_CHECKS){
+   const rows=checks.check_runs.filter(c=>c?.name===name&&
+     c?.head_sha===pull.sha&&c?.app?.slug==='github-actions');
+   rows.sort((a,b)=>Date.parse(b.completed_at||'')-Date.parse(a.completed_at||'')||
+     (b.id||0)-(a.id||0));
+   const check=rows[0];
+   if(check?.status!=='completed'||check.conclusion!=='success'||
+      !/^https:\/\/github\.com\/renanescola40-afk\/eurocomply_saas\/actions\/runs\/\d+\/job\/\d+$/.test(check.html_url||''))return false;
+  }
+  const approval=dependencyCrossSpawnGlobCarryApprovedReview(reviews,pull);
+  return approval?{approvalUrl:approval.html_url,acceptedAt:approval.submitted_at,dependencyCrossSpawnGlobCarry:true}:false;
+ }catch{return false;}
+}
+
 export function qaInventoryRestrictedConnectionCarryIntegrity(index,{expectedSha,root=ROOT,checkpoint=QA_INVENTORY_RESTRICTED_CONNECTION_CARRY_BASE}={}){
  if(!SHA40.test(expectedSha||'')||!SHA40.test(checkpoint||'')||
     expectedSha===checkpoint||
@@ -6267,6 +6388,9 @@ export async function verifyCumulativeRelease(index,{
 }={}){
  if(!SHA40.test(expectedSha||'')||!token)return false;
  if(!cumulativeIntegrity(index,{expectedSha,root})){
+  if(dependencyCrossSpawnGlobCarryIntegrity(index,{expectedSha,root})){
+   return verifyDependencyCrossSpawnGlobCarry(index,{expectedSha,prNumber,token,request,root});
+  }
   if(qaInventoryRestrictedConnectionCarryIntegrity(index,{expectedSha,root})){
    return verifyQaInventoryRestrictedConnectionCarry(index,{expectedSha,prNumber,token,request,root});
   }
@@ -6613,6 +6737,8 @@ export function reconcile({scope,gates,index,expectedSha,now=new Date(),provider
    sec01SignedSessionIdCarryIntegrity(index,{expectedSha}));
  const sec01V2BootstrapRpcCarry=Boolean(cumulative&&cumulativeReview?.sec01V2BootstrapRpcCarry===true&&
    sec01V2BootstrapRpcCarryIntegrity(index,{expectedSha}));
+ const dependencyCrossSpawnGlobCarry=Boolean(cumulative&&cumulativeReview?.dependencyCrossSpawnGlobCarry===true&&
+   dependencyCrossSpawnGlobCarryIntegrity(index,{expectedSha}));
  const qaInventoryRestrictedConnectionCarry=Boolean(cumulative&&cumulativeReview?.qaInventoryRestrictedConnectionCarry===true&&
    qaInventoryRestrictedConnectionCarryIntegrity(index,{expectedSha}));
  const sec01QaLoopbackRedirectCarry=Boolean(cumulative&&cumulativeReview?.sec01QaLoopbackRedirectCarry===true&&
@@ -6654,13 +6780,13 @@ export function reconcile({scope,gates,index,expectedSha,now=new Date(),provider
  const funQaPrivateGuardCarry=Boolean(cumulative&&cumulativeReview?.funQaPrivateGuardCarry===true&&
    funQaPrivateGuardCarryIntegrity(index,{expectedSha}));
  const carry=Boolean(cumulative&&cumulativeReview&&
-   (docsCarry||sec01Carry||qaBrowserCarry||loginCarry||hydrationCarry||clickCarry||profileCarry||consentCarry||alertCarry||tenantMfaCarry||assistedCarry||privacyCarry||netlifyCarry||prelaunchCarry||marketingCarry||netlifyManualCarry||aiInventoryCarry||netlifyRemoteCarry||aiSaveCarry||sec01QaCarry||sec04RpcCarry||netlifyLocalCarry||stripeQaCarry||sec01BootstrapCarry||invoiceTenantCarry||netlifyGitPreviewCarry||sec01IdentitySetupCarry||funQaPrivateGuardCarry||publicRecoveryCarry||sec01NoAdminMfaCarry||sec01QaWriteCarry||sec01QaRunnerCarry||sec01RlsRevokeCarry||bil03PaidGuardCarry||sec01QaMfaActionsCarry||sec01QaPreflightCarry||sec01QaAppBrowserCarry||sec01BrowserLoginCarry||sec01SameFormLoginCarry||sec01ProfileIdentityCarry||sec01SignedSessionIdCarry||sec01V2BootstrapRpcCarry||sec01QaOrganizationSsoCarry||sec01QaInventoryTransactionCarry||sec01QaProfileAuthProofCarry||sec01QaBrowserAal2OrganizationCarry||sec01QaInventoryAttestationCarry||sec01CircleciHeredocCarry||sec01QaNaturalExpiryCarry||sec01QaLoopbackRedirectCarry||qaInventoryRestrictedConnectionCarry||cumulativeIntegrity(index,{expectedSha})));
+   (docsCarry||sec01Carry||qaBrowserCarry||loginCarry||hydrationCarry||clickCarry||profileCarry||consentCarry||alertCarry||tenantMfaCarry||assistedCarry||privacyCarry||netlifyCarry||prelaunchCarry||marketingCarry||netlifyManualCarry||aiInventoryCarry||netlifyRemoteCarry||aiSaveCarry||sec01QaCarry||sec04RpcCarry||netlifyLocalCarry||stripeQaCarry||sec01BootstrapCarry||invoiceTenantCarry||netlifyGitPreviewCarry||sec01IdentitySetupCarry||funQaPrivateGuardCarry||publicRecoveryCarry||sec01NoAdminMfaCarry||sec01QaWriteCarry||sec01QaRunnerCarry||sec01RlsRevokeCarry||bil03PaidGuardCarry||sec01QaMfaActionsCarry||sec01QaPreflightCarry||sec01QaAppBrowserCarry||sec01BrowserLoginCarry||sec01SameFormLoginCarry||sec01ProfileIdentityCarry||sec01SignedSessionIdCarry||sec01V2BootstrapRpcCarry||sec01QaOrganizationSsoCarry||sec01QaInventoryTransactionCarry||sec01QaProfileAuthProofCarry||sec01QaBrowserAal2OrganizationCarry||sec01QaInventoryAttestationCarry||sec01CircleciHeredocCarry||sec01QaNaturalExpiryCarry||sec01QaLoopbackRedirectCarry||qaInventoryRestrictedConnectionCarry||dependencyCrossSpawnGlobCarry||cumulativeIntegrity(index,{expectedSha})));
  const qatGate=(index.gates||[]).find(gate=>gate.gate_id==='A-15'&&gate.accepted===true);
  const isQatPass=record=>record.control_id==='QAT-01'&&record.status==='PASS';
  const qatEvidenceMatches=record=>qatGate&&record.gate_id==='A-15'&&
   record.artifact_path===qatGate.acceptance_evidence_ref&&
   record.artifact_sha256===qatGate.acceptance_evidence_sha256&&
-  sourceCommitIsReviewedAncestor(qatGate,{expectedSha:(docsCarry||sec01Carry||qaBrowserCarry||loginCarry||hydrationCarry||clickCarry||profileCarry||consentCarry||alertCarry||tenantMfaCarry||assistedCarry||privacyCarry||netlifyCarry||prelaunchCarry||marketingCarry||netlifyManualCarry||aiInventoryCarry||netlifyRemoteCarry||aiSaveCarry||sec01QaCarry||sec04RpcCarry||netlifyLocalCarry||stripeQaCarry||sec01BootstrapCarry||invoiceTenantCarry||netlifyGitPreviewCarry||sec01IdentitySetupCarry||funQaPrivateGuardCarry||publicRecoveryCarry||sec01NoAdminMfaCarry||sec01QaWriteCarry||sec01QaRunnerCarry||sec01RlsRevokeCarry||bil03PaidGuardCarry||sec01QaMfaActionsCarry||sec01QaPreflightCarry||sec01QaAppBrowserCarry||sec01BrowserLoginCarry||sec01SameFormLoginCarry||sec01ProfileIdentityCarry||sec01SignedSessionIdCarry||sec01V2BootstrapRpcCarry||sec01QaOrganizationSsoCarry||sec01QaInventoryTransactionCarry||sec01QaProfileAuthProofCarry||sec01QaBrowserAal2OrganizationCarry||sec01QaInventoryAttestationCarry||sec01CircleciHeredocCarry||sec01QaNaturalExpiryCarry||sec01QaLoopbackRedirectCarry||qaInventoryRestrictedConnectionCarry)?DOCS_CHECKPOINT:expectedSha});
+  sourceCommitIsReviewedAncestor(qatGate,{expectedSha:(docsCarry||sec01Carry||qaBrowserCarry||loginCarry||hydrationCarry||clickCarry||profileCarry||consentCarry||alertCarry||tenantMfaCarry||assistedCarry||privacyCarry||netlifyCarry||prelaunchCarry||marketingCarry||netlifyManualCarry||aiInventoryCarry||netlifyRemoteCarry||aiSaveCarry||sec01QaCarry||sec04RpcCarry||netlifyLocalCarry||stripeQaCarry||sec01BootstrapCarry||invoiceTenantCarry||netlifyGitPreviewCarry||sec01IdentitySetupCarry||funQaPrivateGuardCarry||publicRecoveryCarry||sec01NoAdminMfaCarry||sec01QaWriteCarry||sec01QaRunnerCarry||sec01RlsRevokeCarry||bil03PaidGuardCarry||sec01QaMfaActionsCarry||sec01QaPreflightCarry||sec01QaAppBrowserCarry||sec01BrowserLoginCarry||sec01SameFormLoginCarry||sec01ProfileIdentityCarry||sec01SignedSessionIdCarry||sec01V2BootstrapRpcCarry||sec01QaOrganizationSsoCarry||sec01QaInventoryTransactionCarry||sec01QaProfileAuthProofCarry||sec01QaBrowserAal2OrganizationCarry||sec01QaInventoryAttestationCarry||sec01CircleciHeredocCarry||sec01QaNaturalExpiryCarry||sec01QaLoopbackRedirectCarry||qaInventoryRestrictedConnectionCarry||dependencyCrossSpawnGlobCarry)?DOCS_CHECKPOINT:expectedSha});
  const recordSha=record=>isQatPass(record)&&qatEvidenceMatches(record)
   ?qatGate.acceptance_sha
   :evidenceExpectedSha(record,{frozenSha:index.source?.commit_sha,candidateSha:expectedSha});
@@ -6702,7 +6828,7 @@ export function reconcile({scope,gates,index,expectedSha,now=new Date(),provider
    eligible:eligible&&status===computed,
    expectedSha:carry&&gate.id==='A-19'?claim.acceptance_sha:
     carry&&['A-09','A-18'].includes(gate.id)?CUMULATIVE_CHECKPOINT:
-    gate.id==='A-19'&&a19Approved?a19Target:(docsCarry||sec01Carry||qaBrowserCarry||loginCarry||hydrationCarry||clickCarry||profileCarry||consentCarry||alertCarry||tenantMfaCarry||assistedCarry||privacyCarry||netlifyCarry||prelaunchCarry||marketingCarry||netlifyManualCarry||aiInventoryCarry||netlifyRemoteCarry||aiSaveCarry||sec01QaCarry||sec04RpcCarry||netlifyLocalCarry||stripeQaCarry||sec01BootstrapCarry||invoiceTenantCarry||netlifyGitPreviewCarry||sec01IdentitySetupCarry||funQaPrivateGuardCarry||publicRecoveryCarry||sec01NoAdminMfaCarry||sec01QaWriteCarry||sec01QaRunnerCarry||sec01RlsRevokeCarry||bil03PaidGuardCarry||sec01QaMfaActionsCarry||sec01QaPreflightCarry||sec01QaAppBrowserCarry||sec01BrowserLoginCarry||sec01SameFormLoginCarry||sec01ProfileIdentityCarry||sec01SignedSessionIdCarry||sec01V2BootstrapRpcCarry||sec01QaOrganizationSsoCarry||sec01QaInventoryTransactionCarry||sec01QaProfileAuthProofCarry||sec01QaBrowserAal2OrganizationCarry||sec01QaInventoryAttestationCarry||sec01CircleciHeredocCarry||sec01QaNaturalExpiryCarry||sec01QaLoopbackRedirectCarry||qaInventoryRestrictedConnectionCarry)&&gate.id==='A-15'?DOCS_CHECKPOINT:expectedSha,now,
+    gate.id==='A-19'&&a19Approved?a19Target:(docsCarry||sec01Carry||qaBrowserCarry||loginCarry||hydrationCarry||clickCarry||profileCarry||consentCarry||alertCarry||tenantMfaCarry||assistedCarry||privacyCarry||netlifyCarry||prelaunchCarry||marketingCarry||netlifyManualCarry||aiInventoryCarry||netlifyRemoteCarry||aiSaveCarry||sec01QaCarry||sec04RpcCarry||netlifyLocalCarry||stripeQaCarry||sec01BootstrapCarry||invoiceTenantCarry||netlifyGitPreviewCarry||sec01IdentitySetupCarry||funQaPrivateGuardCarry||publicRecoveryCarry||sec01NoAdminMfaCarry||sec01QaWriteCarry||sec01QaRunnerCarry||sec01RlsRevokeCarry||bil03PaidGuardCarry||sec01QaMfaActionsCarry||sec01QaPreflightCarry||sec01QaAppBrowserCarry||sec01BrowserLoginCarry||sec01SameFormLoginCarry||sec01ProfileIdentityCarry||sec01SignedSessionIdCarry||sec01V2BootstrapRpcCarry||sec01QaOrganizationSsoCarry||sec01QaInventoryTransactionCarry||sec01QaProfileAuthProofCarry||sec01QaBrowserAal2OrganizationCarry||sec01QaInventoryAttestationCarry||sec01CircleciHeredocCarry||sec01QaNaturalExpiryCarry||sec01QaLoopbackRedirectCarry||qaInventoryRestrictedConnectionCarry||dependencyCrossSpawnGlobCarry)&&gate.id==='A-15'?DOCS_CHECKPOINT:expectedSha,now,
    providerApproved:carry&&CUMULATIVE_GATES.includes(gate.id)||
     (gate.id==='A-19'?a19Approved:gate.id==='A-09'?providerA09Approved:gate.id==='A-15'?providerA15Approved:providerA18Approved),
   });

@@ -20,8 +20,8 @@ describe('patched minimatch and Sentry glob dependency graph', () => {
     expect(manifest.overrides.minimatch).toBe('file:vendor/minimatch-compat');
     expect(lockfile.packages['node_modules/minimatch']?.link).toBe(true);
     expect(lockfile.packages['node_modules/minimatch']?.resolved).toBe('vendor/minimatch-compat');
-    expect(lockfile.packages['vendor/minimatch-compat']?.version).toBe('11.0.1');
-    expect(lockfile.packages['node_modules/minimatch-core']?.version).toBe('11.0.1');
+    expect(lockfile.packages['vendor/minimatch-compat']?.version).toBe('11.0.5');
+    expect(lockfile.packages['vendor/minimatch-compat/node_modules/minimatch-core']?.version).toBe('11.0.5');
   });
 
   it('preserves the ESM default/named and CommonJS minimatch APIs', () => {
@@ -35,12 +35,17 @@ describe('patched minimatch and Sentry glob dependency graph', () => {
 
   it('pins only the Sentry bundler glob edge to the patched compatible release', () => {
     const sentryOverride = manifest.overrides['@sentry/bundler-plugins'] as { glob?: string };
-    expect(sentryOverride.glob).toBe('14.0.2');
-    expect(lockfile.packages['node_modules/glob']?.version).toBe('14.0.2');
+    expect(sentryOverride.glob).toBe('14.0.6');
+    expect(lockfile.packages['node_modules/glob']?.version).toBe('14.0.6');
     expect(manifest.dependencies['@sentry/nextjs']).toBe('11.10.0');
     for (const name of ['@sentry/nextjs', '@sentry/node', '@sentry/bundler-plugins']) {
       expect(lockfile.packages[`node_modules/${name}`]?.version).toBe('11.10.0');
     }
+  });
+
+  it('pins the Windows command execution fix in the dependency graph', () => {
+    expect(manifest.overrides['cross-spawn']).toBe('7.1.2');
+    expect(lockfile.packages['node_modules/cross-spawn']?.version).toBe('7.1.2');
   });
 
   it('keeps the CommonJS/ESM glob and minimatch APIs used by the toolchain callable', () => {
