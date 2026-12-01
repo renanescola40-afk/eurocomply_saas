@@ -252,8 +252,9 @@
     "vite": "8.1.6",
     "qs": "6.16.1",
     "undici": "7.30.1",
+    "cross-spawn": "7.1.2",
     "@sentry/bundler-plugins": {
-      "glob": "14.0.2"
+      "glob": "14.0.6"
     },
     "minimatch": "file:vendor/minimatch-compat"
   }
