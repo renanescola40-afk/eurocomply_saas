@@ -28,11 +28,61 @@ function preflight() {
   return raw;
 }
 
+// Only fixed, reviewed labels may reach logs. Never serialize a provider error.
+const SAFE_ASSERTION_REASONS = new Set([
+  'protected_github_runtime_required',
+  'repository_mismatch',
+  'protected_main_required',
+  'proof_intent_missing',
+  'admin_key_forbidden',
+  'stripe_key_forbidden',
+  'email_key_forbidden',
+  'restricted_url_missing',
+  'protocol_mismatch',
+  'pooler_host_mismatch',
+  'transaction_port_required',
+  'writer_identity_mismatch',
+  'database_mismatch',
+  'writer_password_missing',
+  'tls_verification_required',
+  'unexpected_connection_parameters',
+  'tls_not_negotiated',
+  'tls_peer_not_verified',
+  'identity_row_invalid',
+  'restricted_role_mismatch',
+  'restricted_login_mismatch',
+  'qa_database_mismatch',
+  'rls_bypass_forbidden',
+  'role_inheritance_forbidden',
+  'approved_rpc_unavailable',
+  'direct_table_insert_forbidden',
+  'vault_select_forbidden',
+  'vault_schema_usage_forbidden',
+]);
+const SAFE_PROVIDER_CODES = new Set([
+  '28P01', '28000', '3D000', '42501', '53300', '57P03', '08001', '08006', '08P01', 'XX000',
+  'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN',
+  'CERT_HAS_EXPIRED', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'SELF_SIGNED_CERT_IN_CHAIN',
+  'ERR_TLS_CERT_ALTNAME_INVALID', 'DEPTH_ZERO_SELF_SIGNED_CERT',
+]);
+
+function safeFailureReason(error) {
+  if (error instanceof assert.AssertionError) {
+    const label = error.message.split('\n', 1)[0];
+    if (SAFE_ASSERTION_REASONS.has(label)) return label;
+  }
+  if (error?.code === 'ERR_INVALID_URL') return 'invalid_connection_url';
+  if (SAFE_PROVIDER_CODES.has(error?.code)) return error.code;
+  return 'unexpected_error';
+}
+
 async function prove() {
   let client;
   let connected = false;
+  let stage = 'preflight';
   try {
     const connectionString = preflight();
+    stage = 'connect';
     client = new pg.Client({ connectionString, ssl: { rejectUnauthorized: true }, connectionTimeoutMillis: 5000 });
     client.on('error', () => {
       console.error('qa_inventory_connection_error');
@@ -40,10 +90,12 @@ async function prove() {
     });
     await client.connect();
     connected = true;
+    stage = 'verify_tls';
     const stream = client.connection.stream;
     assert.equal(stream.encrypted, true, 'tls_not_negotiated');
     assert.equal(stream.authorized, true, 'tls_peer_not_verified');
 
+    stage = 'read_only_probe';
     await client.query('BEGIN READ ONLY');
     await client.query("SET LOCAL statement_timeout = '15s'");
     const { rows } = await client.query(`
@@ -56,6 +108,7 @@ async function prove() {
         has_table_privilege(current_user, (SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'vault' AND c.relname = 'decrypted_secrets'), 'SELECT') AS vault_select,
         has_schema_privilege(current_user, 'vault', 'USAGE') AS vault_usage
     `);
+    stage = 'verify_identity';
     assert.equal(rows.length, 1, 'identity_row_invalid');
     const row = rows[0];
     assert.equal(row.actual_role, ROLE, 'restricted_role_mismatch');
@@ -67,6 +120,7 @@ async function prove() {
     assert.equal(row.direct_insert, false, 'direct_table_insert_forbidden');
     assert.equal(row.vault_select, false, 'vault_select_forbidden');
     assert.equal(row.vault_usage, false, 'vault_schema_usage_forbidden');
+    stage = 'rollback';
     await client.query('ROLLBACK');
     console.log(JSON.stringify({ status: 'RESTRICTED_CONNECTION_VALIDATED_PARTIAL',
       project: PROJECT, tlsVerified: true, role: ROLE, directInsert: false,
@@ -74,7 +128,7 @@ async function prove() {
   } catch (error) {
     if (connected) await client.query('ROLLBACK').catch(() => undefined);
     // Neither provider error objects nor connection strings may reach CI logs.
-    console.error('qa_inventory_connection_proof_failed');
+    console.error(JSON.stringify({ status: 'qa_inventory_connection_proof_failed', stage, reason: safeFailureReason(error) }));
     process.exitCode = 1;
   } finally {
     if (connected) await client.end().catch(() => undefined);
