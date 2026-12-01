@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import pg from 'pg';
+import { qaInventoryPgConfig } from '../../src/server/security/qa-inventory-tls.mjs';
 
 const PROJECT = 'zrxrrfbllsxtleyxjpsz';
 const ROLE = 'qa_inventory_writer';
@@ -25,7 +26,7 @@ function preflight() {
   assert.ok(url.password, 'writer_password_missing');
   assert.equal(url.searchParams.get('sslmode'), 'verify-full', 'tls_verification_required');
   assert.deepEqual([...url.searchParams.keys()], ['sslmode'], 'unexpected_connection_parameters');
-  return raw;
+  return qaInventoryPgConfig(url);
 }
 
 // Only fixed, reviewed labels may reach logs. Never serialize a provider error.
@@ -71,6 +72,7 @@ function safeFailureReason(error) {
     const label = error.message.split('\n', 1)[0];
     if (SAFE_ASSERTION_REASONS.has(label)) return label;
   }
+  if (error?.message === 'qa_inventory_ca_unavailable') return 'qa_inventory_ca_unavailable';
   if (error?.code === 'ERR_INVALID_URL') return 'invalid_connection_url';
   if (SAFE_PROVIDER_CODES.has(error?.code)) return error.code;
   return 'unexpected_error';
@@ -81,9 +83,9 @@ async function prove() {
   let connected = false;
   let stage = 'preflight';
   try {
-    const connectionString = preflight();
+    const config = preflight();
     stage = 'connect';
-    client = new pg.Client({ connectionString, ssl: { rejectUnauthorized: true }, connectionTimeoutMillis: 5000 });
+    client = new pg.Client(config);
     client.on('error', () => {
       console.error('qa_inventory_connection_error');
       process.exitCode = 1;
