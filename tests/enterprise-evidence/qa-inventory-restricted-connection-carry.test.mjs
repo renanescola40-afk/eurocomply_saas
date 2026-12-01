@@ -134,12 +134,46 @@ test('PR 2797 source carry admits only the pre-existing four gates with a hypoth
 });
 
 
+import { copyFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 
-
-
-
-
-
-
-
-
+// Synthetic driver only: exercises the runner's diagnostic behavior, never a provider login.
+const source = 'scripts/qa/prove-restricted-inventory-connection.mjs';
+const sentinel = 'synthetic_secret_never_log';
+const url = 'postgresql://qa_inventory_writer.zrxrrfbllsxtleyxjpsz:' + sentinel + '@aws-0-eu-west-1.pooler.supabase.com:6543/postgres?sslmode=verify-full';
+const stub = "module.exports = { Client: class {"
+ + " constructor() { this.connection = {stream: {encrypted: true, authorized: process.env.SCENARIO !== 'tls'}}; }"
+ + " on() {}"
+ + " async connect() { if (['auth','unknown'].includes(process.env.SCENARIO)) { const e = new Error(process.env.QA_INVENTORY_DATABASE_URL); e.code = process.env.SCENARIO === 'auth' ? '28P01' : process.env.QA_INVENTORY_DATABASE_URL; throw e; } }"
+ + " async query(sql) { if (!sql.trim().startsWith('SELECT')) return {}; if (process.env.SCENARIO === 'query') { const e = new Error(process.env.QA_INVENTORY_DATABASE_URL); e.code = '42501'; throw e; } return {rows:[{actual_role:process.env.SCENARIO === 'identity' ? 'wrong' : 'qa_inventory_writer',login_role:'qa_inventory_writer',actual_db:'postgres',bypass_rls:false,inherits_roles:false,can_mutate:true,direct_insert:false,vault_select:false,vault_usage:false}]}; }"
+ + " async end() {} }};";
+function execute(scenario, connectionUrl = url) {
+ const root = mkdtempSync(join(tmpdir(), 'risck-qa-proof-diagnostics-'));
+ try {
+  copyFileSync(source, join(root, 'proof.mjs'));
+  mkdirSync(join(root, 'node_modules', 'pg'), {recursive:true});
+  writeFileSync(join(root, 'node_modules', 'pg', 'index.js'), stub);
+  const r = spawnSync(process.execPath, [join(root, 'proof.mjs')], {encoding:'utf8', env:{GITHUB_ACTIONS:'true',GITHUB_REPOSITORY:'renanescola40-afk/eurocomply_saas',GITHUB_REF:'refs/heads/main',QA_INVENTORY_PROOF_MODE:'restricted_connection',QA_INVENTORY_DATABASE_URL:connectionUrl,SCENARIO:scenario}});
+  assert.equal(r.error, undefined);
+  assert.ok(!(r.stdout+r.stderr).includes(sentinel), 'synthetic credential leaked');
+  return r;
+ } finally { rmSync(root,{recursive:true,force:true}); }
+}
+for (const [scenario,connectionUrl,stage,reason] of [
+ ['bad_url',sentinel,'preflight','invalid_connection_url'],
+ ['host',url.replace('aws-0-eu-west-1','unexpected'),'preflight','pooler_host_mismatch'],
+ ['auth',url,'connect','28P01'],
+ ['unknown',url,'connect','unexpected_error'],
+ ['tls',url,'verify_tls','tls_peer_not_verified'],
+ ['query',url,'read_only_probe','42501'],
+ ['identity',url,'verify_identity','restricted_role_mismatch'],
+]) test('sanitized failure: '+scenario, () => {
+ const r=execute(scenario,connectionUrl);
+ assert.equal(r.status,1);
+ assert.deepEqual(JSON.parse(r.stderr.trim()),{status:'qa_inventory_connection_proof_failed',stage,reason});
+ assert.equal(r.stdout,'');
+});
+test('synthetic successful path retains partial proof disposition',()=>{
+ const r=execute('success'); assert.equal(r.status,0); assert.equal(r.stderr,'');
+ assert.deepEqual(JSON.parse(r.stdout),{status:'RESTRICTED_CONNECTION_VALIDATED_PARTIAL',project:'zrxrrfbllsxtleyxjpsz',tlsVerified:true,role:'qa_inventory_writer',directInsert:false,vaultAccess:false,writes:0});
+});
