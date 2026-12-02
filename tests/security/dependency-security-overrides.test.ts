@@ -20,8 +20,8 @@ describe('patched minimatch and Sentry glob dependency graph', () => {
     expect(manifest.overrides.minimatch).toBe('file:vendor/minimatch-compat');
     expect(lockfile.packages['node_modules/minimatch']?.link).toBe(true);
     expect(lockfile.packages['node_modules/minimatch']?.resolved).toBe('vendor/minimatch-compat');
-    expect(lockfile.packages['vendor/minimatch-compat']?.version).toBe('11.0.5');
-    expect(lockfile.packages['vendor/minimatch-compat/node_modules/minimatch-core']?.version).toBe('11.0.5');
+    expect(lockfile.packages['vendor/minimatch-compat']?.version).toBe('11.0.10');
+    expect(lockfile.packages['vendor/minimatch-compat/node_modules/minimatch-core']?.version).toBe('11.0.10');
   });
 
   it('preserves the ESM default/named and CommonJS minimatch APIs', () => {

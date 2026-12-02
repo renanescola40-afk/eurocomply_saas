@@ -15,7 +15,7 @@ import { verifyQaSignedSessionId } from '../security/lib/qa-signed-session-id-pr
 import { verifyAuditChain } from '../../src/server/security/audit-chain.ts';
 
 const QA = 'https://zrxrrfbllsxtleyxjpsz.supabase.co';
-const BASE = 'a61c07a57286b22cd76df513c3dd5acf8f006d9e';
+const BASE = '7e548e72faf3df3b2127aa3b06490cfd1c8b8c29';
 const SELF = 'scripts/qa/prove-inventory-transaction-runtime.mjs';
 const WORKFLOW = '.github/workflows/sec01-isolated-qa-mfa-provider.yml';
 const sha = process.env.QA_INVENTORY_EXPECTED_SHA;
@@ -39,8 +39,10 @@ function preflight() {
   need(process.env.QA_INVENTORY_BINDINGS_CONFIRMED === 'true','operator_binding_and_window_confirmation_required');
   need(process.env.GITHUB_ACTIONS === 'true' && process.env.GITHUB_REPOSITORY === 'renanescola40-afk/eurocomply_saas' && process.env.GITHUB_REF_NAME === 'main','protected_main_runner_required');
   need(/^[a-f0-9]{40}$/.test(sha || '') && git(['rev-parse','HEAD']) === sha,'source_mismatch');
-  const diff = git(['diff','--name-only',BASE,sha]).split('\n').filter(Boolean).sort();
-  need(JSON.stringify(diff) === JSON.stringify([SELF,WORKFLOW].sort()),'application_or_fixture_source_changed');
+  need(git(['merge-base','--is-ancestor',BASE,sha]) === '', 'reviewed_base_required');
+  const diff = git(['diff','--no-ext-diff','--name-only','--no-renames',BASE,sha,'--']).split('\n').filter(Boolean).sort();
+  const reviewedPaths = [SELF,WORKFLOW,"scripts/enterprise-evidence/validate-evidence.mjs","tests/enterprise-evidence/qa-inventory-runtime-proof-carry.test.mjs",".github/workflows/enterprise-evidence-tests.yml"];
+  need(JSON.stringify(diff) === JSON.stringify(reviewedPaths.sort()),'application_or_fixture_source_changed');
   need(git(['status','--porcelain','--untracked-files=no']) === '','tracked_checkout_dirty');
   need(!readdirSync('.').some(n => /^\.env(?:\.(?:local|development|production|test)(?:\.local)?)?$/.test(n)),'dotenv_forbidden');
   need(process.env.NEXT_PUBLIC_SUPABASE_URL === QA && process.env.E2E_QA_MAIL_SINK_CONFIRMED === 'true','qa_origin_or_mail_sink_invalid');
