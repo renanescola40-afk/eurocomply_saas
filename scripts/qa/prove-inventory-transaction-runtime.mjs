@@ -55,7 +55,8 @@ function preflight() {
 
 const publicTables = ['organizations','organization_members','ai_systems','ai_system_history','audit_events','audit_logs','enterprise_entitlement_sources','enterprise_entitlement_snapshots','enterprise_entitlement_reconciliation_events','enterprise_contracts','enterprise_seat_operations','enterprise_seat_policies'];
 async function rows(table, org, columns='*') {
-  let query = admin.from(table).select(columns).order('id').limit(1000);
+  const key = table === 'enterprise_seat_policies' ? 'organization_id' : 'id';
+  let query = admin.from(table).select(columns).order(key).limit(1000);
   if (org) query = query.eq('organization_id',org);
   const x = await query;
   need(!x.error && Array.isArray(x.data) && x.data.length<1000,'readback_failed_'+table);
@@ -63,7 +64,10 @@ async function rows(table, org, columns='*') {
 }
 async function captureBaseline() {
   const snapshot = {};
-  for (const table of publicTables) snapshot[table] = (await rows(table,null,'id')).map(x=>x.id);
+  for (const table of publicTables) {
+    const key = table === 'enterprise_seat_policies' ? 'organization_id' : 'id';
+    snapshot[table] = (await rows(table,null,key)).map(x=>x[key]);
+  }
   // Auth lookup is kept private. No user identifiers enter the retained result.
   const users = await admin.auth.admin.listUsers({ page:1, perPage:100 });
   need(!users.error && users.data.users.length<100,'auth_baseline_unavailable');
