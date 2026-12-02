@@ -184,7 +184,7 @@ try {
   stage='baseline';baseline=await captureBaseline();
   need(baseline.organizations.length===2 && baseline.users.length===5 && ['ai_systems','ai_system_history','audit_events','audit_logs','enterprise_entitlement_sources','enterprise_entitlement_snapshots','enterprise_entitlement_reconciliation_events'].every(t=>baseline[t].length===0),'baseline_changed');
   pass('preexecution_public_baseline');
-  stage='launch_no_admin_app';const normal=await startApp(3101,process.env.AUDIT_CHAIN_SIGNING_SECRET);
+  stage='launch_no_admin_app';let normal=await startApp(3101,process.env.AUDIT_CHAIN_SIGNING_SECRET);
   stage='anonymous';const anonymous=await call(normal,null,'POST',route,basePayload);need(anonymous.status===401&&anonymous.data?.error==='unauthorized','anonymous_denial_failed');pass('anonymous_denial');
   stage='create_disposable_fixtures';safe();fixture=await createEphemeralAuthFixtures(admin,{purpose:'qa2764-inventory'});
   const a=fixture.organizationA.id,b=fixture.organizationB.id;
@@ -196,8 +196,7 @@ try {
   const member=await sessionFor(fixture.member);await elevate(member);await orgContext(member,a,'member');
   const outsider=await sessionFor(fixture.outsider);await elevate(outsider);await orgContext(outsider,b,'owner');pass('three_provider_aal2_sessions');
   stage='no_commercial_authority';need((await rows('enterprise_entitlement_sources',a,'id')).length===0,'unexpected_existing_fixture_authority');
-  let n=normal.denials;
-  await denyNoDelta('no_authority_denial',a,()=>call(normal,owner,'POST',route,basePayload),x=>x.status===403&&x.data?.error==='subscription_required'||x.status===500&&normal.denials>n);
+  await denyNoDelta('no_authority_denial',a,()=>call(normal,owner,'POST',route,basePayload),x=>x.status===403&&x.data?.error==='subscription_required');
   stage='grant_approved_authority';safe();const authorityA=await grantBoundedV20CommercialAuthority(admin,a,'qa2764-a');const authorityB=await grantBoundedV20CommercialAuthority(admin,b,'qa2764-b');
   for(const auth of [authorityA,authorityB])need(auth.expectedPlan==='professional' && Date.parse(auth.validUntil)>Date.now() && Date.parse(auth.validUntil)-Date.now()<=3600000,'fixture_authority_window_invalid');
   pass('bounded_signed_contract_fixtures');
@@ -217,12 +216,16 @@ try {
   need(!suspended.error&&suspended.data?.status==='suspended','suspend_synthetic_membership_failed');
   const inactive=await outsider.client.rpc('get_my_qa_organization_context');need(inactive.error?.code==='42501','provider_inactive_membership_denial_unverified');
   await denyNoDelta('inactive_membership_denial',b,()=>call(normal,outsider,'POST',route,basePayload),x=>[403,500].includes(x.status)&&!!x.data?.error);
-  stage='audit_failure_rollback';const wrong=await startApp(3102,randomBytes(32).toString('hex'));
+  stage='audit_failure_rollback';await stopApp(normal);
+  need(normal.stopped,'normal_app_stop_unverified');
+  const wrong=await startApp(3102,randomBytes(32).toString('hex'));
   for(const method of ['POST','PATCH']){
-    n=wrong.denials;
-    await denyNoDelta('audit_rejection_'+method.toLowerCase(),a,()=>call(wrong,owner,method,method==='POST'?route:route+'/'+id,{...updated,name:'QA inventory rollback sentinel'}),x=>x.status===500&&x.data?.error==='internal_server_error'&&wrong.denials>n);
+    const n=wrong.denials;
+    await denyNoDelta('audit_denial_observed_'+method.toLowerCase(),a,()=>call(wrong,owner,method,method==='POST'?route:route+'/'+id,{...updated,name:'QA inventory rollback sentinel'}),x=>x.status===500&&x.data?.error==='internal_server_error'&&wrong.denials>n);
   }
-  await stopApp(wrong);await verifyChain(a,fixture.owner.id,1,2);pass('audit_rollback_persisted_state_preserved');
+  await stopApp(wrong);need(wrong.stopped,'negative_app_stop_unverified');
+  await verifyChain(a,fixture.owner.id,1,2);pass('audit_rollback_persisted_state_preserved');
+  stage='restart_normal_app';normal=await startApp(3101,process.env.AUDIT_CHAIN_SIGNING_SECRET);
   stage='professional_quota';
   // Reuse the unchanged approved Professional fixture. Real app writes only;
   // respect the existing limiter and never insert artificial quota filler.
@@ -248,8 +251,9 @@ finally {
     const orgs=fixture.created.organizations,users=fixture.created.users;
     const safeScope=orgs.length===2&&new Set(orgs).size===2&&orgs.every(id=>!baseline.organizations.includes(id))&&users.length===3&&users.every(id=>!baseline.users.includes(id));
     if(safeScope&&servers.every(s=>s.stopped)){
-      for(const org of orgs)await attempt(()=>removeExactInventory(org));
-      await attempt(()=>cleanupV20SyntheticFixture(admin,{organizations:orgs,users}));
+      let inventoryClean=true;
+      for(const org of orgs){try{await removeExactInventory(org);}catch{inventoryClean=false;cleanupOk=false;}}
+      if(inventoryClean)await attempt(()=>cleanupV20SyntheticFixture(admin,{organizations:orgs,users}));
     }else cleanupOk=false;
   }
   if(baseline)await attempt(async()=>need(same(baseline,await captureBaseline()),'baseline_not_restored'));
@@ -257,6 +261,6 @@ finally {
   if(cleaned)pass('public_baseline_restored_and_cleanup_verified');
   // Mandatory provider-native migration/RLS/pending checks remain separate.
   // Never claim gate acceptance from this runner or from its own cleanup flag.
-  console.log(JSON.stringify({schema:'risck-qa-inventory-runtime-proof-v1',source_sha:sha||null,qa_ref:'zrxrrfbllsxtleyxjpsz',execution:!failure&&cleaned?'RUNTIME_ASSERTIONS_PASS_PENDING_NATIVE_READBACK':'NOT_VERIFIED',failedStage:failure,cleanupVerified:cleaned,checks,providerCatalogReadbackRequired:true,productionWrites:0,gate:'NOT_ACCEPTED'}));
+  console.log(JSON.stringify({schema:'risck-qa-inventory-runtime-proof-v1',source_sha:sha||null,qa_ref:'zrxrrfbllsxtleyxjpsz',execution:!failure&&cleaned?'RUNTIME_ASSERTIONS_PASS_PENDING_NATIVE_READBACK':'NOT_VERIFIED',failedStage:failure,cleanupVerified:cleaned,checks,providerCatalogReadbackRequired:true,providerAuditDenialCauseReadbackRequired:true,productionWrites:0,gate:'NOT_ACCEPTED'}));
   process.exitCode=!failure&&cleaned?0:1;
 }
