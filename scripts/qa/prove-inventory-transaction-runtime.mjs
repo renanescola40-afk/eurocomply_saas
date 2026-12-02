@@ -2,7 +2,6 @@
 // #2764 / #7320228269. QA-only proof; not an Enterprise gate validator.
 // A real provider session reaches the existing unmodified Next API. Never
 // launch the app with the fixture controller's admin key. No Stripe or mail.
-import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { readdirSync } from 'node:fs';
@@ -242,7 +241,6 @@ try {
   await verifyChain(a,fixture.owner.id,250,251);need(same(await scoped(b),{systems:[],history:[],audit:[]}),'outsider_fixture_mutated');pass('actual_quota_denial_and_final_signed_chain');
 } catch { failure=stage; }
 finally {
-  stage='cleanup';
   let cleanupOk=true;
   const attempt=async fn=>{try{await fn();}catch{cleanupOk=false;}};
   for(const s of servers.reverse())await attempt(()=>stopApp(s));
